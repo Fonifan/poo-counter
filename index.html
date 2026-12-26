@@ -45,6 +45,14 @@ p { font-size:.9rem; font-weight:600 }
 #board .step output { font-size:1.8rem }
 .skip { font-size:.9rem; justify-self:start; border:none; min-height:44px; padding:0 9px; background:#ece9f4; box-shadow:none }
 .skip[aria-pressed=true] { background:#ff8a80; box-shadow:inset 0 0 0 2px var(--ink) }
+#stock { background:#fff0ac; border-radius:14px; padding:6px 10px; margin-bottom:8px }
+#stock select { font:inherit; color:inherit; background:white; border:var(--line); border-radius:10px; min-height:44px; padding:0 6px }
+#undo { padding:0 9px }
+#result, .status { font-weight:850; overflow-wrap:anywhere }
+#result { text-align:center; font-size:1.15rem; background:#8edcbc; border-radius:12px; padding:10px; margin-bottom:10px }
+.status { align-self:center; color:#914134 }
+.saved { grid-column:1/-1; color:#764600 }
+#rules { margin:12px 0 0 }
 #hint { margin-top:8px; color:#5f586b }
 dialog { width:min(90%,380px) }
 dialog::backdrop { background:#24203788 }
@@ -86,18 +94,26 @@ dialog button { flex:1 }
    </div>
   </div>
   <div id="fields"></div>
+  <p id="rules"></p>
   <button class="primary">Start game</button>
  </form>
 </section>
 <section id="board" hidden>
  <div class="bar"><h2>Poo tally</h2><button id="reset">New game</button></div>
+ <div class="bar" id="stock">
+  <label>🍌 <select id="bananas" aria-label="Golden bananas left">
+   <option value="0">0 left</option><option value="1">1 left</option><option value="2">2 left</option>
+  </select></label>
+  <button id="undo">Undo</button>
+ </div>
+ <p id="result" role="status" hidden></p>
  <div id="players"></div>
  <p id="hint">Tap Skip turn to mark a player. Tap again to clear.</p>
 </section>
 <p id="warning" hidden>Saving is unavailable. Keep this tab open to keep your game.</p>
 <dialog id="confirmReset" aria-labelledby="question">
  <h2 id="question">Start a new game?</h2>
- <p>This clears all poos and skips. You can keep or edit the names.</p>
+ <p>This clears all poos and skips and restores the bananas. You can keep or edit the names.</p>
  <form method="dialog"><button autofocus>Cancel</button><button class="plus" id="clear">Reset</button></form>
 </dialog>
 <template id="player">
@@ -105,6 +121,8 @@ dialog button { flex:1 }
   <div class="name"></div>
   <div class="step"><button>−</button><output></output><button class="plus">+</button></div>
   <button class="skip">Skip turn</button>
+  <span class="status" hidden></span>
+  <p class="saved" role="status" hidden>🍌 Saved! Back to 8.</p>
  </div>
 </template>
 </main>
@@ -112,16 +130,26 @@ dialog button { flex:1 }
 const byId = id => document.getElementById(id);
 const colors = ['#ff9b98','#8edcbc','#c9afff','#ffcf69','#80d7fe','#ffabd9','#c9e883','#ffad73','#a8b8ff','#7fe5e5'];
 const key = 'poo-counter-v1';
+const startingBananas = count => count >= 5 ? 2 : 1;
 let game = [];
+let bananas = 0;
+let previous = null;
+let savedPlayer = null;
 try {
-  const saved = JSON.parse(localStorage.getItem(key));
+  const data = JSON.parse(localStorage.getItem(key));
+  // Original saves were plain player arrays without a banana count.
+  const saved = Array.isArray(data) ? data : data?.players;
   if (Array.isArray(saved) && saved.length >= 3 && saved.length <= 10 &&
       saved.every(p => p && typeof p.name === 'string' && Number.isSafeInteger(p.score) &&
-        p.score >= 0 && typeof p.skip === 'boolean')) game = saved;
+        p.score >= 0 && typeof p.skip === 'boolean')) {
+    game = saved;
+    bananas = [0,1,2].includes(data.bananas) ? data.bananas
+      : game.some(p => p.score >= 15) ? 0 : startingBananas(game.length);
+  }
 } catch { byId('warning').hidden = false; }
 
 function save() {
-  try { localStorage.setItem(key, JSON.stringify(game)); }
+  try { localStorage.setItem(key, JSON.stringify({players: game, bananas})); }
   catch { byId('warning').hidden = false; }
 }
 
@@ -137,6 +165,8 @@ function badge(i) {
 const fields = byId('fields');
 function setSize(n) {
   byId('size').value = n;
+  const stock = startingBananas(n) === 1 ? '1 shared banana' : '2 shared bananas';
+  byId('rules').textContent = '🍌 ' + stock + '. At 15 poos, use one to return to 8. With none left, you’re out.';
   byId('less').disabled = n <= 3;
   byId('more').disabled = n >= 10;
   Array.from(fields.children).forEach((label,i) => {
@@ -170,10 +200,71 @@ byId('names').onsubmit = event => {
   game = Array.from(fields.querySelectorAll('input:enabled'), input => ({
     name: input.value.trim() || input.placeholder, score: 0, skip: false
   }));
+  bananas = startingBananas(game.length);
   save();
   showBoard();
   window.scrollTo(0,0);
 };
+
+function change(action) {
+  previous = {players: game.map(p => ({...p})), bananas, savedPlayer};
+  savedPlayer = null;
+  action();
+  save();
+  render();
+}
+
+byId('bananas').onchange = event => change(() => {
+  bananas = Number(event.target.value);
+});
+byId('undo').onclick = () => {
+  if (!previous) return;
+  ({players: game, bananas, savedPlayer} = previous);
+  previous = null;
+  save();
+  render();
+};
+
+function addPoo(i) {
+  const p = game[i];
+  p.score++;
+  if (p.score === 15) {
+    if (bananas > 0) {
+      bananas--;
+      p.score = 8;
+      savedPlayer = i;
+    } else {
+      p.skip = false;
+    }
+  }
+}
+
+function render() {
+  const active = game.filter(p => p.score < 15);
+  const finished = active.length <= 1;
+  byId('bananas').value = bananas;
+  byId('bananas').disabled = finished;
+  byId('undo').disabled = !previous;
+  byId('result').hidden = !finished;
+  byId('result').textContent = finished
+    ? (active.length ? '🏆 ' + active[0].name + ' wins!' : 'Game over') : '';
+  byId('hint').hidden = finished;
+  game.forEach((p,i) => {
+    const row = byId('players').children[i];
+    const [minus, plus, skip] = row.querySelectorAll('button');
+    const out = p.score >= 15;
+    row.querySelector('output').value = p.score;
+    minus.disabled = out || finished || p.score === 0;
+    plus.disabled = out || finished;
+    skip.hidden = out || finished;
+    skip.setAttribute('aria-pressed', p.skip);
+    skip.textContent = p.skip ? '✓ Skipping' : 'Skip turn';
+    const status = row.querySelector('.status');
+    status.hidden = !out && !finished;
+    status.textContent = out ? 'Out' : '🏆 Winner';
+    row.querySelector('.saved').hidden = savedPlayer !== i;
+  });
+}
 
 function showBoard() {
   byId('setup').hidden = true;
@@ -189,22 +280,19 @@ function showBoard() {
     plus.setAttribute('aria-label', 'Add one poo to ' + p.name);
     score.setAttribute('aria-label', 'Poos for ' + p.name);
     skip.setAttribute('aria-label', 'Skip turn for ' + p.name);
-    function render() {
-      score.value = p.score;
-      minus.disabled = p.score === 0;
-      skip.setAttribute('aria-pressed', p.skip);
-      skip.textContent = p.skip ? '✓ Skipping' : 'Skip turn';
-    }
-    minus.onclick = () => { if (p.score) p.score--; render(); save(); };
-    plus.onclick = () => { p.score++; render(); save(); };
-    skip.onclick = () => { p.skip = !p.skip; render(); save(); };
-    render();
+    minus.onclick = () => change(() => { game[i].score--; });
+    plus.onclick = () => change(() => addPoo(i));
+    skip.onclick = () => change(() => { game[i].skip = !game[i].skip; });
     list.append(row);
   });
+  render();
 }
 
 byId('reset').onclick = () => byId('confirmReset').showModal();
 byId('clear').onclick = () => {
+  previous = null;
+  savedPlayer = null;
+  bananas = startingBananas(game.length);
   game.forEach(p => { p.score = 0; p.skip = false; });
   save();
   setup();
