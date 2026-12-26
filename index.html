@@ -69,6 +69,43 @@ dialog button { flex:1 }
  .name { font-size:1rem }
  .badge { width:28px; height:28px }
 }
+/* Leave the full tap targets in place even on short screens. */
+main.compact { padding:5px 7px calc(9px + env(safe-area-inset-bottom)) }
+.compact header, .compact #board h2, .compact #hint { display:none }
+.compact #board {
+  display:grid; grid-template-columns:1fr auto auto; align-items:center;
+  column-gap:6px; padding:5px 8px; border-radius:16px;
+}
+.compact #board > .bar { display:contents }
+.compact #reset { grid-column:3; grid-row:1 }
+.compact #stock label { grid-column:1; grid-row:1; white-space:nowrap }
+.compact #stock select { background:#fff0ac }
+.compact #undo { grid-column:2; grid-row:1 }
+.compact #undo, .compact #reset { font-size:.9rem; padding:0 8px; min-height:44px }
+.compact #players, .compact #result { grid-column:1/-1; margin:6px 0 0 }
+.compact #board .row {
+  grid-template-columns:minmax(0,1fr) 60px auto; align-items:center;
+  padding:clamp(3px, calc(2vh - 9px), 8px) 0; gap:0 5px;
+}
+.compact .name { font-size:1rem; line-height:1.15; gap:5px }
+.compact .badge { width:24px; height:24px; font-size:.85rem }
+.compact .skip, .compact .status { grid-column:2; grid-row:1; font-size:.875rem; text-align:center }
+.compact .skip { width:100%; padding:0 }
+.compact #board .step { grid-row:1; grid-column:3; gap:3px }
+.compact #board .step button { width:44px; min-height:44px }
+.compact #board .step output { font-size:1.4rem }
+.compact .saved { padding-top:3px }
+@media(max-width:355px) {
+ .compact .badge { display:none }
+ .compact .name { font-size:.9rem }
+}
+@media(max-height:600px) {
+ .compact #board .row { padding:2px 0; border-top-width:1px }
+}
+@media(min-width:720px) and (orientation:landscape) {
+ main.compact { max-width:940px; width:100% }
+ .compact #players { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:20px }
+}
 </style>
 </head>
 <body>
@@ -177,7 +214,28 @@ function setSize(n) {
 byId('less').onclick = () => setSize(Number(byId('size').value) - 1);
 byId('more').onclick = () => setSize(Number(byId('size').value) + 1);
 
+const main = document.querySelector('main');
+function updateSkipLabel(button, skipping) {
+  button.textContent = main.classList.contains('compact')
+    ? (skipping ? '✓ Skip' : 'Skip')
+    : (skipping ? '✓ Skipping' : 'Skip turn');
+}
+
+function fitBoard() {
+  if (byId('board').hidden) return;
+  // Measure the full board each time so rotating back can restore it.
+  main.classList.remove('compact');
+  const skips = byId('players').querySelectorAll('.skip');
+  skips.forEach((button, i) => updateSkipLabel(button, game[i].skip));
+  if (main.offsetHeight > window.innerHeight) {
+    main.classList.add('compact');
+    skips.forEach((button, i) => updateSkipLabel(button, game[i].skip));
+  }
+}
+window.addEventListener('resize', fitBoard);
+
 function setup() {
+  main.classList.remove('compact');
   byId('board').hidden = true;
   byId('setup').hidden = false;
   fields.replaceChildren();
@@ -258,10 +316,10 @@ function render() {
     plus.disabled = out || finished;
     skip.hidden = out || finished;
     skip.setAttribute('aria-pressed', p.skip);
-    skip.textContent = p.skip ? '✓ Skipping' : 'Skip turn';
+    updateSkipLabel(skip, p.skip);
     const status = row.querySelector('.status');
     status.hidden = !out && !finished;
-    status.textContent = out ? 'Out' : '🏆 Winner';
+    status.textContent = out ? 'Out' : 'Winner';
     row.querySelector('.saved').hidden = savedPlayer !== i;
   });
 }
@@ -286,6 +344,7 @@ function showBoard() {
     list.append(row);
   });
   render();
+  fitBoard();
 }
 
 byId('reset').onclick = () => byId('confirmReset').showModal();
